@@ -3,6 +3,7 @@ import {
   type Board,
   type Strategy,
   COL_NAMES,
+  adaptiveDuelMove,
   TARGET,
   boardSum,
   botMove,
@@ -238,7 +239,12 @@ async function runGame(): Promise<void> {
         render();
         await sleep(650);
         if (token !== gameToken) return;
-        const m = botMove(bot, g.comp, digit);
+        // Duelist adapts to your board so far. It models your remaining play as Steady's.
+        // With shared digits your future digits are its own, so it plays blind instead.
+        const m =
+          settings.bot === "duelist" && !settings.shared
+            ? adaptiveDuelMove(b.steady, g.comp, g.human, digit)
+            : botMove(bot, g.comp, digit);
         place(g.comp, m.row, m.col, digit);
         g.lastBot = m.row * 3 + m.col;
         $("turn-sub").textContent = `Placed in ${COL_NAMES[m.col]}`;

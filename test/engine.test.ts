@@ -95,3 +95,21 @@ test("Duelist beats Steady head-to-head with independent digits", () => {
   const ds = distanceDistribution(s);
   assert.ok(Math.abs(headToHeadScore(ds, ds) - 0.5) < 1e-9);
 });
+
+test("adaptive Duelist plays to beat a finished opponent's exact score", async () => {
+  const { adaptiveDuelMove, solve } = await import("../src/engine.ts");
+  // Opponent finished on 1000 + 40. Best response maximises P(dist < 40) + 0.5 P(dist = 40).
+  const opp: Board = [
+    [3, 4, 0],
+    [3, 3, 0],
+    [3, 7, 0], // 340 + 330 + 370 = 1040
+  ];
+  const target = solve("t", "", (s) => (distance(s) < 40 ? 0 : distance(s) === 40 ? 0.5 : 1));
+  const me = newBoard();
+  place(me, 0, 0, 5);
+  for (let d = 0; d <= 9; d++) {
+    const m = adaptiveDuelMove(steady, me, opp, d);
+    const costs = moveCosts(target, me, d);
+    assert.ok(Math.abs(costs[m.col] - Math.min(...costs)) < 1e-12);
+  }
+});

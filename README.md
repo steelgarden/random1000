@@ -60,7 +60,13 @@ blow-outs. Head-to-head it scores **52.96%** against Steady with independent dig
 (Duelist-2, the best response to Duelist) gains only 0.09%, so one round is close to the fixed
 point. For comparison, Steady scores 91.8% against a random placer.
 
-Both bots ignore the opponent's board, as specified. The post-game review (and the `?` hint in the text version) uses Steady
+**In the web app, Duelist adapts to your board.** Before each move it works out where you are
+likely to finish from your current board, assuming you play like Steady from here, and re-solves to
+beat that. It takes about 3 ms per move. In 12,000 paired games against Steady it scored 55.05%,
+compared with 53.27% for blind Duelist. Head to head against blind Duelist it scored 51.65% when
+moving second and 51.28% when moving first (15,000 games each, ±0.41). With shared digits your future digits are the same as its
+own, which breaks that calculation, so in that mode it plays blind. Steady and the text-version
+bots ignore the opponent's board. The post-game review (and the `?` hint in the text version) uses Steady
 because "expected distance" is easy to read.
 
 ## Layout
@@ -76,7 +82,6 @@ because "expected distance" is easy to read.
 
 - **Installable app:** add a web app manifest and service worker so the site can be added to a
   phone's home screen and played offline. A native app (Expo or Capacitor) could reuse `engine.ts` as is.
-- **Peeking at the opponent:** a policy that reacts to the other board. With shared digits the joint
-  state is (my slots, my sum, their slots, their sum). That is too big to tabulate naively, but it
-  can be cut down because the order of play is fixed and only the two sums and slot counts matter.
-  How much it would gain hasn't been measured yet.
+- **Fully optimal peeking:** adaptive Duelist re-plans each move but doesn't plan around what it
+  will see later. Solving the joint state (both players' slots and sums) exactly would capture that.
+  It's too big to tabulate from the start of a game, but feasible for the last few moves.

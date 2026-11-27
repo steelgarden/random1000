@@ -239,6 +239,22 @@ export function duelStrategy(name: string, opponent: Float64Array): Strategy {
   });
 }
 
+/**
+ * Adaptive Duelist move: re-plans against the opponent's current board. It
+ * assumes the opponent plays like `opponentModel` from here on, and that their
+ * future digits are independent of ours (true with separate digit streams).
+ * It takes a few milliseconds per move.
+ */
+export function adaptiveDuelMove(
+  opponentModel: Strategy,
+  me: Board,
+  opponent: Board,
+  digit: number,
+): { row: number; col: number } {
+  const plan = duelStrategy("Duelist", distanceDistribution(opponentModel, opponent));
+  return botMove(plan, me, digit);
+}
+
 /** Builds the bots used in play. Takes a few tens of milliseconds. */
 export function buildBots(): { steady: Strategy; duelist: Strategy } {
   const steady = steadyStrategy();
