@@ -1,0 +1,24 @@
+{
+  "name": "random1000",
+  "version": "0.1.0",
+  "description": "Place random digits in a 3x3 grid to make three 3-digit numbers summing as close to 1000 as possible, against an optimal bot.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc",
+    "play": "node src/cli.ts",
+    "analyze": "node src/analyze.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
