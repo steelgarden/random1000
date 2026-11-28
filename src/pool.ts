@@ -3,13 +3,15 @@
 // so this is a full-information game, and the bots play it by lookahead.
 //
 // - Rule of thumb ("greedy"): take the tile and column that leave the best
-//   Steady value for your own board (Steady's table assumes random digits).
+//   Steady value for your own board. The Steady table is re-solved for the
+//   tiles actually left (as if later digits were drawn at random from them),
+//   so a pool full of 8s and 9s is not treated like average digits.
 // - Rollout: try each possible move, then play the rest of the game out with
 //   both players using the rule of thumb, and keep the move whose playout ends
 //   best. This is at least as good as the rule of thumb itself.
 // - Duelist also searches the final moves exactly (minimax), assuming you play
 //   to beat it.
-import { type Board, type Candidate, type Strategy, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
+import { type Board, type Candidate, type OfferModel, type Strategy, decodeKey, distance, solve, stateKey, stepKey, topEmptyRow } from "./engine.ts";
 
 export type Counts = number[]; // counts[d] = how many d tiles are left
 
@@ -63,6 +65,24 @@ function rollout(cost: Float64Array, me: number, opp: number, counts: Counts, me
   return [me, opp];
 }
 
+/** Steady's table for a pool: later digits drawn at random in proportion to the tiles left. */
+const tableCache = new Map<string, Float64Array>();
+export function poolTable(counts: Counts): Float64Array {
+  const id = counts.join(",");
+  let t = tableCache.get(id);
+  if (!t) {
+    const total = counts.reduce((a, b) => a + b, 0);
+    const model: OfferModel = {
+      name: `pool ${id}`,
+      offers: counts.flatMap((n, d) => (n ? [{ p: n / total, digits: [d] }] : [])),
+    };
+    t = solve("Steady", "", distance, model).cost;
+    if (tableCache.size > 50) tableCache.clear();
+    tableCache.set(id, t);
+  }
+  return t;
+}
+
 export type PoolBotKind = "steady" | "duelist";
 
 /** Final score from the bot's point of view. Duelist: win first, then margin. Steady: own distance only. */
@@ -112,11 +132,13 @@ export function poolMove(
   opp: Board,
   counts: Counts,
   exactTiles: number = EXACT_TILES,
+  poolAware = true,
 ): { digit: number; row: number; col: number; exact: boolean; candidates: Candidate[] } {
   const mk = stateKey(me), ok = stateKey(opp);
   const tilesLeft = counts.reduce((a, b) => a + b, 0);
   const exact = kind === "duelist" && tilesLeft <= exactTiles;
   const memo = new Map<string, number>();
+  const table = poolAware && !exact ? poolTable(counts) : steady.cost;
   let bd = -1, bc = -1, best = -Infinity;
   const candidates: Candidate[] = [];
   for (let d = 0; d <= 9; d++) {
@@ -128,7 +150,7 @@ export function poolMove(
       let v: number;
       if (exact) v = minimax(memo, nk, ok, rest, false);
       else {
-        const [fm, fo] = rollout(steady.cost, nk, ok, rest, false);
+        const [fm, fo] = rollout(table, nk, ok, rest, false);
         v = score(kind, fm, fo);
       }
       candidates.push({ digit: d, col: c, value: v });

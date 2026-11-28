@@ -88,7 +88,8 @@ because "expected distance" is easy to read.
 - `src/engine.ts`: rules, solver, bot moves, RNG. It has no Node dependencies, so a mobile app can
   use it unchanged.
 - `web/`: the web app (`index.html`, `main.ts`, `style.css`), built with Vite.
-- `src/pool.ts`: the All 18 bots (lookahead and exact endgame search).
+- `src/pool.ts`: the All 18 bots (lookahead and exact endgame search). The lookahead re-solves
+  Steady's table for the tiles actually left, so a deal heavy in 8s and 9s is played as such.
 - `src/cli.ts`: the text interface.
 - `src/analyze.ts`: exact statistics and simulations.
 - `test/`: brute-force cross-check, a simulation-vs-exact check, and sanity tests.
