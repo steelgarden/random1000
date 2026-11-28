@@ -36,6 +36,8 @@ interface Settings {
   opponent: Opponent;
   first: boolean;
   mode: Mode;
+  /** Duelist's strength in All 18: it searches `level` moves ahead before each playout. */
+  level: number;
 }
 type Record3 = { win: number; loss: number; tie: number }; // for "human": win = Player 1, loss = Player 2
 type Tally = Record<Opponent, Record3>;
@@ -58,6 +60,7 @@ const store = {
   },
 };
 
+const DEFAULT_LEVEL = 2;
 const MODES: readonly Mode[] = ["own", "pick2", "all", "shared"];
 const OPPONENTS: readonly Opponent[] = ["steady", "duelist", "human"];
 function loadSettings(): Settings {
@@ -65,9 +68,11 @@ function loadSettings(): Settings {
   const s = store.get<Record<string, unknown>>("settings", {});
   const opponent = (OPPONENTS as readonly unknown[]).includes(s.opponent) ? (s.opponent as Opponent) : s.bot === "duelist" ? "duelist" : "steady";
   const mode = (MODES as readonly unknown[]).includes(s.mode) ? (s.mode as Mode) : s.shared ? "shared" : "own";
-  return { opponent, first: s.first !== false, mode };
+  const level = [1, 2, 3, 4].includes(s.level as number) ? (s.level as number) : DEFAULT_LEVEL;
+  return { opponent, first: s.first !== false, mode, level };
 }
 let settings: Settings = loadSettings();
+const hasLevels = (s: { opponent: Opponent; mode: Mode }) => s.opponent === "duelist" && s.mode === "all";
 const zero = () => ({ win: 0, loss: 0, tie: 0 });
 let tally: Tally = store.get("tally", { steady: zero(), duelist: zero(), human: zero() });
 
@@ -282,6 +287,7 @@ interface GameLog {
   startedAt: string;
   mode: Mode;
   opponent: Opponent;
+  level?: number;
   first: string;
   seed: number;
   moves: MoveLog[];
@@ -339,7 +345,10 @@ function formatMove(m: MoveLog): string {
 
 function formatLog(log: GameLog): string {
   const modeName = { own: "Own draws", pick2: "Pick 1 of 2", all: "All 18", shared: "Shared" }[log.mode];
-  const opp = log.opponent === "human" ? "2 players" : `vs ${log.opponent === "steady" ? "Steady" : "Duelist"}`;
+  const opp =
+    log.opponent === "human"
+      ? "2 players"
+      : `vs ${log.opponent === "steady" ? "Steady" : "Duelist"}${log.level ? ` level ${log.level}` : ""}`;
   return [
     `Random1000 game log · build ${log.build}`,
     `${log.startedAt} · ${modeName} · ${opp} · ${log.first} moved first · seed ${log.seed}`,
@@ -392,7 +401,8 @@ async function runGame(): Promise<void> {
   const b = getBots();
   const mode = settings.mode;
   const pvp = settings.opponent === "human";
-  const botName = settings.opponent === "steady" ? "Steady" : "Duelist";
+  const level = hasLevels(settings) ? settings.level : undefined;
+  const botName = settings.opponent === "steady" ? "Steady" : level ? `Duelist L${level}` : "Duelist";
   const seed = (Math.random() * 2 ** 32) >>> 0;
   const rng = makeRng(seed);
   if (mode === "pick2") getPairSteady();
@@ -412,6 +422,7 @@ async function runGame(): Promise<void> {
     startedAt: new Date().toISOString(),
     mode,
     opponent: settings.opponent,
+    level,
     first: order[0].name,
     seed,
     moves: [],
@@ -478,11 +489,15 @@ async function runGame(): Promise<void> {
         const started = performance.now();
         const steadyBot = settings.opponent === "steady";
         if (mode === "all") {
-          const m = poolMove(steadyBot ? "steady" : "duelist", b.steady, p.board, opp.board, countsOf(pool));
+          const m = poolMove(steadyBot ? "steady" : "duelist", b.steady, p.board, opp.board, countsOf(pool), undefined, true, (level ?? 4) - 1);
           tile = pool.indexOf(m.digit);
           ({ row, col } = m);
           moveInfo = {
-            method: m.exact ? "exact endgame search (minimax)" : "playout lookahead",
+            method: m.exact
+              ? "exact endgame search (minimax)"
+              : m.depth > 0
+                ? `searches ${m.depth + 1} moves ahead, then plays out`
+                : "playout lookahead",
             unit: steadyBot ? "pool-steady" : "pool-duelist",
             candidates: m.candidates,
           };
@@ -677,6 +692,8 @@ function syncForm(): void {
   (form.elements.namedItem("order") as RadioNodeList).value = settings.first ? "first" : "second";
   (form.elements.namedItem("digits") as RadioNodeList).value = settings.mode;
   $("order-field").hidden = settings.opponent === "human";
+  (form.elements.namedItem("level") as RadioNodeList).value = String(settings.level);
+  $("level-field").hidden = !hasLevels(settings);
 }
 
 function readForm(): void {
@@ -686,6 +703,7 @@ function readForm(): void {
     opponent: (OPPONENTS as readonly unknown[]).includes(opp) ? (opp as Opponent) : "steady",
     first: fd.get("order") !== "second",
     mode: (MODES as readonly unknown[]).includes(mode) ? (mode as Mode) : "own",
+    level: Number(fd.get("level")) || DEFAULT_LEVEL,
   };
   store.set("settings", settings);
 }
