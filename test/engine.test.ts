@@ -211,6 +211,18 @@ test("All 18 bots only take tiles that are left, and Duelist's endgame finds the
   assert.ok(c.every((n) => n === 0));
 });
 
+test("All 18 lookahead plans for the tiles actually dealt, not average digits", async () => {
+  const { poolMove, countsOf } = await import("../src/pool.ts");
+  // From a real game: opponent put the 0 in hundreds; the pool is full of 8s and 9s,
+  // so tens and units will add a lot and the hundreds must stay small. The old
+  // lookahead (uniform digits) put the 7 in hundreds and finished 436 over.
+  const opp = newBoard();
+  place(opp, 0, 0, 0);
+  const counts = countsOf([1, 1, 4, 4, 4, 5, 7, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9]);
+  const m = poolMove("duelist", steady, newBoard(), opp, counts);
+  assert.ok(!(m.col === 0 && m.digit >= 5), `put ${m.digit} in hundreds`);
+});
+
 test("Pick 1 of 2 Duelist's endgame search matches brute force over real boards", async () => {
   const { makePick2Duelist } = await import("../src/pick2.ts");
   const { PAIR, solve } = await import("../src/engine.ts");
