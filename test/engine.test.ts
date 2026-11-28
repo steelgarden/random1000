@@ -221,6 +221,11 @@ test("All 18 lookahead plans for the tiles actually dealt, not average digits", 
   const counts = countsOf([1, 1, 4, 4, 4, 5, 7, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9]);
   const m = poolMove("duelist", steady, newBoard(), opp, counts);
   assert.ok(!(m.col === 0 && m.digit >= 5), `put ${m.digit} in hundreds`);
+  // Out of playout budget, it falls back to a shallower search and still moves legally.
+  const f = poolMove("duelist", steady, newBoard(), opp, counts, undefined, true, 3, 10);
+  assert.equal(f.depth, 1);
+  assert.ok(counts[f.digit] > 0);
+  assert.equal(counts.reduce((a, b) => a + b, 0), 17);
 });
 
 test("Pick 1 of 2 Duelist's endgame search matches brute force over real boards", async () => {

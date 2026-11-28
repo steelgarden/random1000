@@ -89,7 +89,8 @@ because "expected distance" is easy to read.
   use it unchanged.
 - `web/`: the web app (`index.html`, `main.ts`, `style.css`), built with Vite.
 - `src/pool.ts`: the All 18 bots (lookahead and exact endgame search). The lookahead re-solves
-  Steady's table for the tiles actually left, so a deal heavy in 8s and 9s is played as such.
+  Steady's table for the tiles actually left, so a deal heavy in 8s and 9s is played as such. Duelist
+  searches four moves ahead (its move, your reply, its next, your next) before each playout.
 - `src/cli.ts`: the text interface.
 - `src/analyze.ts`: exact statistics and simulations.
 - `test/`: brute-force cross-check, a simulation-vs-exact check, and sanity tests.

@@ -9,8 +9,10 @@
 // - Rollout: try each possible move, then play the rest of the game out with
 //   both players using the rule of thumb, and keep the move whose playout ends
 //   best. This is at least as good as the rule of thumb itself.
-// - Duelist also searches the final moves exactly (minimax), assuming you play
-//   to beat it.
+// - Duelist searches the next few moves (its move, your reply, its next move,
+//   your next reply) assuming you play to beat it, and only then plays out, so
+//   it doesn't count on one scripted line of yours. It searches the final moves
+//   exactly (minimax).
 import { type Board, type Candidate, type OfferModel, type Strategy, decodeKey, distance, solve, stateKey, stepKey, topEmptyRow } from "./engine.ts";
 
 export type Counts = number[]; // counts[d] = how many d tiles are left
@@ -118,6 +120,55 @@ function minimax(memo: Map<string, number>, me: number, opp: number, counts: Cou
   return best;
 }
 
+/**
+ * Duelist's lookahead: search `depth` moves exactly (it maximises, you minimise),
+ * then play the rest out by the rule of thumb. With depth 1 after its own move,
+ * every reply of yours is tried, so it no longer counts on you playing one
+ * scripted line.
+ */
+function search(table: Float64Array, me: number, opp: number, counts: Counts, meToMove: boolean, depth: number, alpha: number, beta: number): number {
+  const ml = cellsLeft(me), ol = cellsLeft(opp);
+  if (ml + ol === 0) return score("duelist", me, opp);
+  if (meToMove ? !ml : !ol) meToMove = !meToMove;
+  if (depth === 0) {
+    if (--budget < 0) throw OVER_BUDGET;
+    const [fm, fo] = rollout(table, me, opp, counts.slice(), meToMove);
+    return score("duelist", fm, fo);
+  }
+  const k = meToMove ? me : opp;
+  let best = meToMove ? -Infinity : Infinity;
+  for (let d = 0; d <= 9; d++) {
+    if (!counts[d]) continue;
+    counts[d]--;
+    for (const c of openCols(k)) {
+      const nk = stepKey(k, c, d);
+      const v = meToMove ? search(table, nk, opp, counts, false, depth - 1, alpha, beta) : search(table, me, nk, counts, true, depth - 1, alpha, beta);
+      if (meToMove) {
+        best = Math.max(best, v);
+        alpha = Math.max(alpha, v);
+      } else {
+        best = Math.min(best, v);
+        beta = Math.min(beta, v);
+      }
+      if (alpha >= beta) break;
+    }
+    counts[d]++;
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+
+let budget = Infinity;
+const OVER_BUDGET = new Error("over budget");
+
+/**
+ * Moves Duelist searches before each playout: its own move, your reply, its next
+ * move and your next reply (0 = a single playout per move, as originally).
+ */
+export const SEARCH_DEPTH = 3;
+/** Playouts allowed for a deep search; past this it falls back to depth 1 (keeps phones responsive). */
+export const PLAYOUT_BUDGET = 60000;
+
 /** Tiles left at which Duelist switches to exact search (fast enough on a phone). */
 export const EXACT_TILES = 10;
 
@@ -133,7 +184,33 @@ export function poolMove(
   counts: Counts,
   exactTiles: number = EXACT_TILES,
   poolAware = true,
-): { digit: number; row: number; col: number; exact: boolean; candidates: Candidate[] } {
+  depth: number = SEARCH_DEPTH,
+  playoutBudget: number = PLAYOUT_BUDGET,
+): { digit: number; row: number; col: number; exact: boolean; depth: number; candidates: Candidate[] } {
+  const deep = kind === "duelist" && depth > 1;
+  if (deep) {
+    try {
+      budget = playoutBudget;
+      return searchMove(kind, steady, me, opp, counts, exactTiles, poolAware, depth);
+    } catch (e) {
+      if (e !== OVER_BUDGET) throw e;
+    } finally {
+      budget = Infinity;
+    }
+  }
+  return searchMove(kind, steady, me, opp, counts, exactTiles, poolAware, Math.min(depth, 1));
+}
+
+function searchMove(
+  kind: PoolBotKind,
+  steady: Strategy,
+  me: Board,
+  opp: Board,
+  counts: Counts,
+  exactTiles: number,
+  poolAware: boolean,
+  depth: number,
+): { digit: number; row: number; col: number; exact: boolean; depth: number; candidates: Candidate[] } {
   const mk = stateKey(me), ok = stateKey(opp);
   const tilesLeft = counts.reduce((a, b) => a + b, 0);
   const exact = kind === "duelist" && tilesLeft <= exactTiles;
@@ -145,10 +222,11 @@ export function poolMove(
     if (!counts[d]) continue;
     for (const c of openCols(mk)) {
       const nk = stepKey(mk, c, d);
-      const rest = counts.slice();
+      const rest = counts.slice(); // the search restores counts, except when it aborts
       rest[d]--;
       let v: number;
       if (exact) v = minimax(memo, nk, ok, rest, false);
+      else if (kind === "duelist" && depth > 0) v = search(table, nk, ok, rest, false, depth, -Infinity, Infinity);
       else {
         const [fm, fo] = rollout(table, nk, ok, rest, false);
         v = score(kind, fm, fo);
@@ -161,7 +239,7 @@ export function poolMove(
       }
     }
   }
-  return { digit: bd, row: topEmptyRow(me, bc), col: bc, exact, candidates };
+  return { digit: bd, row: topEmptyRow(me, bc), col: bc, exact, depth: exact || kind !== "duelist" ? 0 : depth, candidates };
 }
 
 /** The rule of thumb on its own (a baseline for testing). */

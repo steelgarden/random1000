@@ -60,6 +60,15 @@
               <label><input type="radio" name="digits" value="shared" /><span>Shared<small>same digit for both each round</small></span></label>
             </div>
           </fieldset>
+          <fieldset id="level-field" hidden>
+            <legend>Duelist level (All 18)</legend>
+            <div class="segmented">
+              <label><input type="radio" name="level" value="1" /><span>1<small>easiest</small></span></label>
+              <label><input type="radio" name="level" value="2" checked /><span>2</span></label>
+              <label><input type="radio" name="level" value="3" /><span>3</span></label>
+              <label><input type="radio" name="level" value="4" /><span>4<small>hardest</small></span></label>
+            </div>
+          </fieldset>
           <button type="submit" class="primary big">Start game</button>
           <p id="tally-setup" class="tally"></p>
         </form>
