@@ -753,6 +753,12 @@ document.addEventListener("keydown", (e) => {
   if (idx >= 0) views[g.active.id].cells[idx].click();
 });
 
+// The beta build is served under /beta/: badge it so the two sites are easy to tell apart.
+if (/\/beta\//.test(location.pathname)) {
+  $("beta-badge").hidden = false;
+  document.title = "Random1000 beta";
+}
+
 syncForm();
 renderTally();
 // Solve the strategies while the player reads the setup screen.
