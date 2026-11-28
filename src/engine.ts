@@ -20,7 +20,21 @@ export const COL_NAMES: readonly string[] = ["hundreds", "tens", "units"];
 export const MAX_SUM = 2997;
 export const MAX_DISTANCE = MAX_SUM - TARGET; // 1997
 
+/**
+ * Tie-breaker for the win-chance bots: among moves with the same win chance,
+ * prefer the one that finishes nearer 1000. Small enough (at most 2e-6) never to
+ * override a real difference in win chance.
+ */
+export const TIE_BREAK = 1e-9;
+
 export type Cell = number | null;
+
+/** How a bot rated one option: placing `digit` in column `col`. Units depend on the bot. */
+export interface Candidate {
+  digit: number;
+  col: number;
+  value: number;
+}
 export type Board = Cell[][]; // board[row][col], col 0 = hundreds
 
 // ---------------------------------------------------------------- board ----
@@ -318,7 +332,7 @@ export function duelStrategy(name: string, opponent: Float64Array, model: OfferM
     "maximises chance of beating a strong opponent",
     (s) => {
       const d = distance(s);
-      return below[d] + 0.5 * opponent[d];
+      return below[d] + 0.5 * opponent[d] + TIE_BREAK * d;
     },
     model,
   );
@@ -335,9 +349,20 @@ export function adaptiveDuelMove(
   me: Board,
   opponent: Board,
   digit: number,
-): { row: number; col: number } {
+): { row: number; col: number; candidates: Candidate[] } {
   const plan = duelStrategy("Duelist", distanceDistribution(opponentModel, opponent));
-  return botMove(plan, me, digit);
+  return { ...botMove(plan, me, digit), candidates: winChances(plan, me, [digit]) };
+}
+
+/** A duel plan's ratings as win chances (1 − cost), for logging. */
+function winChances(plan: Strategy, me: Board, digits: readonly number[]): Candidate[] {
+  const out: Candidate[] = [];
+  digits.forEach((d) =>
+    moveCosts(plan, me, d).forEach((c, col) => {
+      if (Number.isFinite(c)) out.push({ digit: d, col, value: 1 - c });
+    }),
+  );
+  return out;
 }
 
 /**
@@ -350,9 +375,9 @@ export function adaptiveDuelPick(
   me: Board,
   opponent: Board,
   digits: readonly number[],
-): { tile: number; row: number; col: number } {
+): { tile: number; row: number; col: number; candidates: Candidate[] } {
   const plan = duelStrategy("Duelist", distanceDistribution(opponentModel, opponent), opponentModel.model);
-  return bestPick(plan, me, digits);
+  return { ...bestPick(plan, me, digits), candidates: winChances(plan, me, digits) };
 }
 
 /**
@@ -377,7 +402,7 @@ export function makeSharedDuelist(opponentModel: Strategy) {
     const [h, t, u, s] = decode(me);
     if (h + t + u === 0) {
       const a = distance(s), b = distance(decode(opp)[3]);
-      return a < b ? 1 : a === b ? 0.5 : 0;
+      return (a < b ? 1 : a === b ? 0.5 : 0) - TIE_BREAK * a;
     }
     const mk = me * NK + opp;
     const hit = memo.get(mk);
@@ -401,19 +426,21 @@ export function makeSharedDuelist(opponentModel: Strategy) {
      * Best move for `digit`. `opponent` is the opponent's board now: if it has one more
      * empty cell than ours, the opponent hasn't placed this round's digit yet.
      */
-    move(me: Board, opponent: Board, digit: number): { row: number; col: number; winChance: number } {
+    move(me: Board, opponent: Board, digit: number): { row: number; col: number; winChance: number; candidates: Candidate[] } {
       const mk = keyOf(me);
       const myLeft = emptySlots(me).reduce((a, b) => a + b, 0);
       const oppLeft = emptySlots(opponent).reduce((a, b) => a + b, 0);
       const ok = oppLeft === myLeft ? oppStep(keyOf(opponent), digit) : keyOf(opponent);
       const [h, t, u] = emptySlots(me);
       let bestCol = -1, best = -1;
+      const candidates: Candidate[] = [];
       for (let c = 0; c < 3; c++) {
         if ([h, t, u][c] === 0) continue;
         const v = F(step(mk, c, digit), ok);
+        candidates.push({ digit, col: c, value: v });
         if (v > best + 1e-12) { best = v; bestCol = c; }
       }
-      return { row: topEmptyRow(me, bestCol), col: bestCol, winChance: best };
+      return { row: topEmptyRow(me, bestCol), col: bestCol, winChance: best, candidates };
     },
     cacheSize: () => memo.size,
   };

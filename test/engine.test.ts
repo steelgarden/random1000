@@ -155,7 +155,7 @@ test("shared-stream Duelist's win chance matches brute force over real boards", 
     const d = drawDigit(rng);
     const empties: [number, number][] = [];
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) if (me[r][c] === null) empties.push([r, c]);
-    assert.ok(Math.abs(sd.move(me, opp, d).winChance - bestAfter(me, opp, d, empties)) < 1e-9);
+    assert.ok(Math.abs(sd.move(me, opp, d).winChance - bestAfter(me, opp, d, empties)) < 1e-5);
   }
 });
 
@@ -193,7 +193,7 @@ test("All 18 bots only take tiles that are left, and Duelist's endgame finds the
   const counts = countsOf([9, 4]);
   for (const kind of ["steady", "duelist"] as const) {
     const m = poolMove(kind, steady, me, opp, counts);
-    assert.deepEqual(m, { digit: 4, row: 2, col: 2 });
+    assert.deepEqual({ digit: m.digit, row: m.row, col: m.col }, { digit: 4, row: 2, col: 2 });
   }
   // From a random deal, every move takes an available tile into an empty cell.
   const rng = makeRng(3);
@@ -269,6 +269,26 @@ test("Pick 1 of 2 Duelist's endgame search matches brute force over real boards"
     const keep = [x, y][1 - m.tile];
     let tot = 0;
     for (let rf = 0; rf <= 9; rf++) if (rf !== keep) tot += value(nb, opp, keep, rf, false);
-    assert.ok(Math.abs(tot / 9 - value(me, opp, x, y, true)) < 1e-9);
+    assert.ok(Math.abs(tot / 9 - value(me, opp, x, y, true)) < 1e-5);
+  }
+});
+
+test("when the result is the same either way, Duelist finishes nearer 1000", async () => {
+  const { makePick2Duelist } = await import("../src/pick2.ts");
+  const { PAIR, solve } = await import("../src/engine.ts");
+  const sp = solve("pair", "", distance, PAIR);
+  // One hundreds cell left on 709: the 6 makes 1309, the 4 makes 1109.
+  const bot: Board = [
+    [null, 0, 3],
+    [3, 0, 3],
+    [4, 0, 3],
+  ];
+  for (const humanRows of [
+    [999, 51, 0], // 1050: Duelist loses either way
+    [999, 501, 0], // 1500: Duelist wins either way
+  ]) {
+    const human: Board = humanRows.map((n) => String(n).padStart(3, "0").split("").map(Number));
+    const m = makePick2Duelist(sp).move(bot, human, [6, 4]);
+    assert.equal([6, 4][m.tile], 4);
   }
 });

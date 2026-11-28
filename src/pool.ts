@@ -9,7 +9,7 @@
 //   best. This is at least as good as the rule of thumb itself.
 // - Duelist also searches the final moves exactly (minimax), assuming you play
 //   to beat it.
-import { type Board, type Strategy, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
+import { type Board, type Candidate, type Strategy, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
 
 export type Counts = number[]; // counts[d] = how many d tiles are left
 
@@ -112,12 +112,13 @@ export function poolMove(
   opp: Board,
   counts: Counts,
   exactTiles: number = EXACT_TILES,
-): { digit: number; row: number; col: number } {
+): { digit: number; row: number; col: number; exact: boolean; candidates: Candidate[] } {
   const mk = stateKey(me), ok = stateKey(opp);
   const tilesLeft = counts.reduce((a, b) => a + b, 0);
   const exact = kind === "duelist" && tilesLeft <= exactTiles;
   const memo = new Map<string, number>();
   let bd = -1, bc = -1, best = -Infinity;
+  const candidates: Candidate[] = [];
   for (let d = 0; d <= 9; d++) {
     if (!counts[d]) continue;
     for (const c of openCols(mk)) {
@@ -130,6 +131,7 @@ export function poolMove(
         const [fm, fo] = rollout(steady.cost, nk, ok, rest, false);
         v = score(kind, fm, fo);
       }
+      candidates.push({ digit: d, col: c, value: v });
       if (v > best) {
         best = v;
         bd = d;
@@ -137,7 +139,7 @@ export function poolMove(
       }
     }
   }
-  return { digit: bd, row: topEmptyRow(me, bc), col: bc };
+  return { digit: bd, row: topEmptyRow(me, bc), col: bc, exact, candidates };
 }
 
 /** The rule of thumb on its own (a baseline for testing). */

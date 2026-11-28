@@ -7,7 +7,7 @@
 // averaging over refills). So it accounts for the tile it leaves behind.
 // Earlier, the search is too large, and it falls back to `adaptiveDuelPick`,
 // which plans against your board but ignores what it leaves.
-import { type Board, type Strategy, adaptiveDuelPick, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
+import { type Board, type Candidate, type Strategy, TIE_BREAK, adaptiveDuelPick, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
 
 const NK = 64 * 2998;
 
@@ -32,7 +32,7 @@ export function makePick2Duelist(pairSteady: Strategy, exactCells: number = EXAC
 
   const terminal = (me: number, opp: number) => {
     const a = distance(decodeKey(me)[3]), b = distance(decodeKey(opp)[3]);
-    return a < b ? 1 : a === b ? 0.5 : 0;
+    return (a < b ? 1 : a === b ? 0.5 : 0) - TIE_BREAK * a;
   };
 
   /** Bot's win chance after a move: `kept` stays face up, the refill is not yet drawn. */
@@ -69,13 +69,19 @@ export function makePick2Duelist(pairSteady: Strategy, exactCells: number = EXAC
 
   return {
     /** The bot's pick from the two face-up tiles. */
-    move(me: Board, opponent: Board, tiles: readonly number[]): { tile: number; row: number; col: number } {
+    move(
+      me: Board,
+      opponent: Board,
+      tiles: readonly number[],
+    ): { tile: number; row: number; col: number; exact: boolean; candidates: Candidate[] } {
       const mk = stateKey(me), ok = stateKey(opponent);
-      if (cellsLeft(mk) + cellsLeft(ok) > exactCells) return adaptiveDuelPick(pairSteady, me, opponent, tiles);
+      if (cellsLeft(mk) + cellsLeft(ok) > exactCells) return { ...adaptiveDuelPick(pairSteady, me, opponent, tiles), exact: false };
       let bt = 0, bc = -1, best = -1;
+      const candidates: Candidate[] = [];
       for (let i = 0; i < 2; i++) {
         for (const c of openCols(mk)) {
           const v = V(stepKey(mk, c, tiles[i]), ok, tiles[1 - i], false);
+          candidates.push({ digit: tiles[i], col: c, value: v });
           if (v > best + 1e-12) {
             best = v;
             bt = i;
@@ -83,7 +89,7 @@ export function makePick2Duelist(pairSteady: Strategy, exactCells: number = EXAC
           }
         }
       }
-      return { tile: bt, row: topEmptyRow(me, bc), col: bc };
+      return { tile: bt, row: topEmptyRow(me, bc), col: bc, exact: true, candidates };
     },
     cacheSize: () => memo.size,
   };

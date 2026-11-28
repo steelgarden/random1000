@@ -198,6 +198,12 @@ legend { font-weight: 600; margin-bottom: 6px; font-size: 0.95rem; }
 .review .rd { color: var(--muted); font-size: 0.85rem; margin-right: 4px; }
 .review .cost { color: var(--bad); font-weight: 700; float: right; }
 .actions { display: grid; gap: 4px; justify-items: center; }
+.log { border-top: 1px solid var(--line); padding-top: 8px; }
+.log summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.log pre {
+  margin: 6px 0 0; padding: 10px; max-height: 320px; overflow: auto; background: var(--bg); border-radius: 8px;
+  font: 0.72rem/1.4 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre;
+}
 
 /* 2 players on a phone: both boards mid-sized, so neither player gets the small one. */
 .pvp { --cell: min(15vw, 8.5vh, 70px); --cell-bot: var(--cell); }

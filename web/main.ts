@@ -1,6 +1,7 @@
 import "./style.css";
 import {
   type Board,
+  type Candidate,
   type Strategy,
   COL_NAMES,
   PAIR,
@@ -24,6 +25,8 @@ import {
 } from "../src/engine.ts";
 import { makePick2Duelist } from "../src/pick2.ts";
 import { countsOf, poolMove } from "../src/pool.ts";
+
+declare const __BUILD__: string; // set by vite.config.ts: commit and build date
 
 // ------------------------------------------------------------ settings ----
 
@@ -254,6 +257,109 @@ function renderTally(): void {
   $("tally-game").textContent = text;
 }
 
+// ------------------------------------------------------------- logging ----
+//
+// Every game is logged with its random seed (which reproduces the digits) and
+// every move, including how the bot rated each option. The last 20 logs are
+// kept in localStorage; the result screen can copy one as text.
+
+type Unit = "win" | "dist" | "pool-duelist" | "pool-steady";
+interface MoveLog {
+  round: number;
+  player: string;
+  tiles: number[];
+  digit: number;
+  row: number;
+  col: number;
+  sumBefore: number;
+  method?: string;
+  unit?: Unit;
+  candidates?: Candidate[];
+  ms?: number;
+}
+interface GameLog {
+  build: string;
+  startedAt: string;
+  mode: Mode;
+  opponent: Opponent;
+  first: string;
+  seed: number;
+  moves: MoveLog[];
+  result?: string;
+}
+const LOG_KEY = "random1000:logs";
+let currentLog: GameLog | null = null;
+
+function savedLogs(): GameLog[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function saveLog(log: GameLog): void {
+  try {
+    localStorage.setItem(LOG_KEY, JSON.stringify([...savedLogs().filter((l) => l.startedAt !== log.startedAt), log].slice(-20)));
+  } catch {
+    /* storage full or unavailable */
+  }
+}
+
+const COL_SHORT = ["H", "T", "U"];
+function formatValue(unit: Unit, v: number): string {
+  if (unit === "win") return `${(100 * v).toFixed(2)}%`;
+  if (unit === "dist") return v.toFixed(1);
+  if (unit === "pool-steady") return `ends ${-v} off`;
+  // All 18 Duelist score: 4000 × outcome + margin (tie is exactly 2000).
+  if (v > 4000) return `wins by ${Math.round(v - 4000)}`;
+  if (v < 0) return `loses by ${Math.round(-v)}`;
+  return "ties";
+}
+const UNIT_NAME: Record<Unit, string> = {
+  win: "win chance",
+  dist: "expected final distance",
+  "pool-duelist": "playout result",
+  "pool-steady": "playout distance",
+};
+
+function formatMove(m: MoveLog): string {
+  const after = m.sumBefore + [100, 10, 1][m.col] * m.digit;
+  let line = `R${m.round} ${m.player.padEnd(8)} tiles ${m.tiles.join(" ")} → ${m.digit} in ${COL_NAMES[m.col]} (row ${m.row + 1}), sum ${m.sumBefore} → ${after}`;
+  if (m.method) line += `\n     ${m.method}${m.ms !== undefined ? `, ${m.ms} ms` : ""}`;
+  if (m.unit && m.candidates?.length) {
+    const opts = m.candidates.map((c) => {
+      const chosen = c.digit === m.digit && c.col === m.col ? "*" : "";
+      return `${c.digit}→${COL_SHORT[c.col]} ${formatValue(m.unit!, c.value)}${chosen}`;
+    });
+    line += `\n     ${UNIT_NAME[m.unit]}: ${opts.join(" · ")}`;
+  }
+  return line;
+}
+
+function formatLog(log: GameLog): string {
+  const modeName = { own: "Own draws", pick2: "Pick 1 of 2", all: "All 18", shared: "Shared" }[log.mode];
+  const opp = log.opponent === "human" ? "2 players" : `vs ${log.opponent === "steady" ? "Steady" : "Duelist"}`;
+  return [
+    `Random1000 game log · build ${log.build}`,
+    `${log.startedAt} · ${modeName} · ${opp} · ${log.first} moved first · seed ${log.seed}`,
+    "",
+    ...log.moves.map(formatMove),
+    "",
+    log.result ?? "(unfinished)",
+  ].join("\n");
+}
+
+(window as unknown as Record<string, unknown>).random1000 = {
+  /** All saved game logs (newest last). */
+  logs: savedLogs,
+  /** The current or most recent game log, as text. */
+  lastLog: () => {
+    const l = currentLog ?? savedLogs().at(-1);
+    return l ? formatLog(l) : "";
+  },
+};
+
 // ---------------------------------------------------------------- game ----
 
 function waitForHuman(): Promise<{ tile: number; idx: number }> {
@@ -287,7 +393,8 @@ async function runGame(): Promise<void> {
   const mode = settings.mode;
   const pvp = settings.opponent === "human";
   const botName = settings.opponent === "steady" ? "Steady" : "Duelist";
-  const rng = makeRng();
+  const seed = (Math.random() * 2 ** 32) >>> 0;
+  const rng = makeRng(seed);
   if (mode === "pick2") getPairSteady();
   // Exact shared-stream search, with its cache kept for this game.
   const sharedDuelist = settings.opponent === "duelist" && mode === "shared" ? makeSharedDuelist(b.steady) : null;
@@ -300,6 +407,16 @@ async function runGame(): Promise<void> {
   const g = game;
   const aFirst = pvp || settings.first;
   const order = aFirst ? [pa, pb] : [pb, pa];
+  currentLog = {
+    build: __BUILD__,
+    startedAt: new Date().toISOString(),
+    mode,
+    opponent: settings.opponent,
+    first: order[0].name,
+    seed,
+    moves: [],
+  };
+  const log = currentLog;
 
   $("human-name").textContent = pa.name;
   $("bot-name").textContent = pb.name;
@@ -333,6 +450,8 @@ async function runGame(): Promise<void> {
       g.selected = distinct.size === 1 ? g.tiles.findIndex((x) => x !== null) : null;
 
       let tile: number, row: number, col: number;
+      let moveInfo: Pick<MoveLog, "method" | "unit" | "candidates" | "ms"> = {};
+      const sumBefore = boardSum(p.board);
       if (p.human) {
         const single = mode === "own" || mode === "shared";
         const who = pvp ? `${p.name}: ` : "";
@@ -345,6 +464,11 @@ async function runGame(): Promise<void> {
         col = choice.idx % 3;
         const rv = reviewFor(mode, p.board, g.tiles, tile, col, round);
         if (rv) p.reviews.push(rv);
+        if (mode !== "all") {
+          const coach = mode === "pick2" ? getPairSteady() : b.steady;
+          const offered = [...new Set(g.tiles.filter((x): x is number => x !== null))];
+          moveInfo = { method: "(ratings: Steady, for reference)", unit: "dist", candidates: candidatesFrom(coach, p.board, offered) };
+        }
       } else {
         const single = mode === "own" || mode === "shared";
         setTurnLabel(single ? `${p.name}'s digit` : `${p.name} is choosing`, mode === "own" ? "Drawing…" : "Thinking…");
@@ -357,22 +481,46 @@ async function runGame(): Promise<void> {
           const m = poolMove(steadyBot ? "steady" : "duelist", b.steady, p.board, opp.board, countsOf(pool));
           tile = pool.indexOf(m.digit);
           ({ row, col } = m);
+          moveInfo = {
+            method: m.exact ? "exact endgame search (minimax)" : "playout lookahead",
+            unit: steadyBot ? "pool-steady" : "pool-duelist",
+            candidates: m.candidates,
+          };
         } else if (mode === "pick2") {
-          const m = steadyBot ? bestPick(getPairSteady(), p.board, pair) : pick2Duelist!.move(p.board, opp.board, pair);
-          ({ tile, row, col } = m);
+          if (steadyBot) {
+            const m = bestPick(getPairSteady(), p.board, pair);
+            ({ tile, row, col } = m);
+            moveInfo = { method: "Steady: exact expected distance (two tiles each turn)", unit: "dist", candidates: candidatesFrom(getPairSteady(), p.board, pair) };
+          } else {
+            const m = pick2Duelist!.move(p.board, opp.board, pair);
+            ({ tile, row, col } = m);
+            moveInfo = {
+              method: m.exact ? "exact search over refills and replies" : "adapts to your board (ignores the tile it leaves)",
+              unit: "win",
+              candidates: m.candidates,
+            };
+          }
         } else {
           const d = g.tiles[0]!;
           // Duelist adapts to your board so far, modelling your remaining play as Steady's.
           // With shared digits, from 6 cells left it searches exactly over the digits you'll both get.
           const cellsLeft = emptySlots(p.board).reduce((x, y) => x + y, 0);
-          const m = steadyBot
-            ? botMove(b.steady, p.board, d)
-            : sharedDuelist && cellsLeft <= 6
-              ? sharedDuelist.move(p.board, opp.board, d)
-              : adaptiveDuelMove(b.steady, p.board, opp.board, d);
+          if (steadyBot) {
+            ({ row, col } = botMove(b.steady, p.board, d));
+            moveInfo = { method: "Steady: exact expected distance", unit: "dist", candidates: candidatesFrom(b.steady, p.board, [d]) };
+          } else {
+            const exact = !!sharedDuelist && cellsLeft <= 6;
+            const m = exact ? sharedDuelist!.move(p.board, opp.board, d) : adaptiveDuelMove(b.steady, p.board, opp.board, d);
+            ({ row, col } = m);
+            moveInfo = {
+              method: exact ? "exact search over the shared digits" : "adapts to your board",
+              unit: "win",
+              candidates: m.candidates,
+            };
+          }
           tile = 0;
-          ({ row, col } = m);
         }
+        moveInfo.ms = Math.round(performance.now() - started);
         await sleep(Math.max(0, 590 - (performance.now() - started)));
         if (token !== gameToken) return;
         if (!single) {
@@ -384,6 +532,19 @@ async function runGame(): Promise<void> {
       }
 
       const digit = g.tiles[tile]!;
+      const entry: MoveLog = {
+        round,
+        player: p.name,
+        tiles: g.tiles.filter((x): x is number => x !== null),
+        digit,
+        row,
+        col,
+        sumBefore,
+        ...moveInfo,
+      };
+      log.moves.push(entry);
+      if (!p.human) console.info(`[Random1000] ${formatMove(entry)}`);
+      saveLog(log);
       place(p.board, row, col, digit);
       p.last = row * 3 + col;
       // Update the supply.
@@ -417,6 +578,14 @@ function finish(g: GameState, pvp: boolean): void {
   const [a, b] = g.players;
   const da = distance(boardSum(a.board)), db = distance(boardSum(b.board));
   const outcome = da < db ? "win" : da > db ? "loss" : "tie";
+  if (currentLog) {
+    currentLog.result = `Result: ${a.name} ${boardSum(a.board)} (off by ${da}) · ${b.name} ${boardSum(b.board)} (off by ${db}) · ${
+      outcome === "tie" ? "tie" : `${outcome === "win" ? a.name : b.name} wins`
+    }`;
+    saveLog(currentLog);
+    $("log-text").textContent = formatLog(currentLog);
+    $("copy-log").textContent = "Copy game log";
+  }
   tally[settings.opponent][outcome]++;
   store.set("tally", tally);
   renderTally();
@@ -485,6 +654,16 @@ function reviewSection(p: Player, pvp: boolean, mode: Mode): HTMLElement {
   return wrap;
 }
 
+/** A Steady strategy's ratings (expected final distance) for each offered digit and open column. */
+function candidatesFrom(strat: Strategy, board: Board, digits: readonly number[]): Candidate[] {
+  const out: Candidate[] = [];
+  for (const d of digits)
+    moveCosts(strat, board, d).forEach((v, col) => {
+      if (Number.isFinite(v)) out.push({ digit: d, col, value: v });
+    });
+  return out;
+}
+
 // -------------------------------------------------------------- events ----
 
 function showScreen(which: "setup" | "game"): void {
@@ -545,6 +724,18 @@ function quit(): void {
 $("quit").addEventListener("click", quit);
 $("to-setup").addEventListener("click", quit);
 $("again").addEventListener("click", () => void runGame());
+$("copy-log").addEventListener("click", async () => {
+  const text = $("log-text").textContent ?? "";
+  const btn = $("copy-log");
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "Copied ✓";
+  } catch {
+    // Clipboard blocked: open the log so it can be selected by hand.
+    $<HTMLDetailsElement>("log-details").open = true;
+    btn.textContent = "Select the log below to copy it";
+  }
+});
 
 // Keyboard: 0–9 picks a tile with that digit, a–i places it on the active player's board.
 document.addEventListener("keydown", (e) => {
