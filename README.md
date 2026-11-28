@@ -13,7 +13,21 @@ npm run build      # static site in dist/
 npm run preview    # serve dist/ at http://localhost:4173
 ```
 
-Tap or click an empty cell to place your digit. On a laptop you can also type `a`–`i`. Your settings and your win/loss record are saved in the browser.
+**Opponents:** Steady, Duelist, or **2 players** taking turns on one device.
+
+**Digit modes:**
+
+| Mode | Rule |
+|---|---|
+| Own draws | Each player draws their own random digit each turn. |
+| Pick 1 of 2 | Two tiles are face up, always different digits. Take one; the other stays, and a refill (never the same digit) is drawn before the next player's turn. |
+| All 18 | 18 random tiles are dealt face up at the start. Players take turns claiming any one. |
+| Shared | One random digit each round; both players place it. |
+
+Tap or click an empty cell to place your digit. In the tile modes, tap a tile first (or type its digit). On a laptop you can also type `a`–`i`. Your settings and your win/loss record are saved in the browser.
+
+**Beta:** the `beta` branch is published at `/beta/` (https://steelgarden.github.io/random1000/beta/)
+alongside `main` at the root. One workflow builds both on a push to either branch.
 
 **Deploying to GitHub Pages:** push to a GitHub repo, then in *Settings → Pages* set *Source* to
 **GitHub Actions**. `.github/workflows/deploy.yml` runs the tests, builds the site and publishes
@@ -74,6 +88,7 @@ because "expected distance" is easy to read.
 - `src/engine.ts`: rules, solver, bot moves, RNG. It has no Node dependencies, so a mobile app can
   use it unchanged.
 - `web/`: the web app (`index.html`, `main.ts`, `style.css`), built with Vite.
+- `src/pool.ts`: the All 18 bots (lookahead and exact endgame search).
 - `src/cli.ts`: the text interface.
 - `src/analyze.ts`: exact statistics and simulations.
 - `test/`: brute-force cross-check, a simulation-vs-exact check, and sanity tests.

@@ -7,24 +7,31 @@
     <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233b5bdb'/%3E%3Ctext x='32' y='43' font-family='system-ui,sans-serif' font-size='26' font-weight='800' fill='white' text-anchor='middle'%3E1000%3C/text%3E%3C/svg%3E" />
-    <title>Random1000</title>
+    <title>Random1000 beta</title>
   </head>
   <body>
     <main id="app">
       <!-- Setup screen -->
       <section id="setup" class="screen">
         <header class="hero">
-          <h1>Random<span>1000</span></h1>
+          <h1>Random<span>1000</span><sup class="beta-badge">beta</sup></h1>
           <p class="lede">Nine random digits. Three 3-digit numbers. Get the sum as close to <strong>1000</strong> as you can.</p>
         </header>
 
         <details class="rules card">
           <summary>How to play</summary>
           <ul>
-            <li>Each turn you draw a digit from 0 to 9. Tap an empty cell to place it. Once placed, it never moves.</li>
+            <li>Each turn you get a digit from 0 to 9. Tap an empty cell to place it. Once placed, it never moves.</li>
             <li>Each row is a 3-digit number. The left column is hundreds, the middle is tens and the right is units. Leading zeros are fine.</li>
             <li>After nine digits, add the three rows. Whoever ends up closer to 1000 wins.</li>
             <li>You never know what's coming next, so plan for the odds.</li>
+          </ul>
+          <p class="modes-head">Digit modes</p>
+          <ul>
+            <li><strong>Own draws:</strong> each player draws their own random digit each turn.</li>
+            <li><strong>Pick 1 of 2:</strong> two different tiles are face up. Take one; the other stays, and a new tile (never the same digit) fills the gap for the next player.</li>
+            <li><strong>All 18:</strong> 18 random tiles are dealt face up at the start. Players take turns claiming any one of them.</li>
+            <li><strong>Shared:</strong> one random digit each round, and both players place it.</li>
           </ul>
         </details>
 
@@ -32,11 +39,12 @@
           <fieldset>
             <legend>Opponent</legend>
             <div class="segmented">
-              <label><input type="radio" name="bot" value="steady" checked /><span>Steady<small>steers for the smallest miss</small></span></label>
-              <label><input type="radio" name="bot" value="duelist" /><span>Duelist<small>tries to beat you</small></span></label>
+              <label><input type="radio" name="opponent" value="steady" checked /><span>Steady<small>steers for the smallest miss</small></span></label>
+              <label><input type="radio" name="opponent" value="duelist" /><span>Duelist<small>tries to beat you</small></span></label>
+              <label><input type="radio" name="opponent" value="human" /><span>2 players<small>pass and play on this device</small></span></label>
             </div>
           </fieldset>
-          <fieldset>
+          <fieldset id="order-field">
             <legend>You go</legend>
             <div class="segmented">
               <label><input type="radio" name="order" value="first" checked /><span>First</span></label>
@@ -45,8 +53,10 @@
           </fieldset>
           <fieldset>
             <legend>Digits</legend>
-            <div class="segmented">
-              <label><input type="radio" name="digits" value="own" checked /><span>Own draws<small>each player gets their own digits</small></span></label>
+            <div class="segmented grid2">
+              <label><input type="radio" name="digits" value="own" checked /><span>Own draws<small>a new random digit each turn</small></span></label>
+              <label><input type="radio" name="digits" value="pick2" /><span>Pick 1 of 2<small>choose from two tiles; the other stays</small></span></label>
+              <label><input type="radio" name="digits" value="all" /><span>All 18<small>all tiles dealt face up at the start</small></span></label>
               <label><input type="radio" name="digits" value="shared" /><span>Shared<small>same digit for both each round</small></span></label>
             </div>
           </fieldset>
@@ -72,12 +82,12 @@
 
           <div id="turn" class="turn card" aria-live="polite">
             <div class="turn-label" id="turn-label">Your digit</div>
-            <div class="digit" id="turn-digit">–</div>
+            <div class="tiles single" id="tiles"></div>
             <div class="turn-sub" id="turn-sub">Tap a cell</div>
           </div>
 
           <div id="panel-human" class="panel human">
-            <div class="panel-head"><span class="who">You</span><span class="order" id="human-order"></span></div>
+            <div class="panel-head"><span class="who" id="human-name">You</span><span class="order" id="human-order"></span></div>
             <div class="board" id="board-human"></div>
             <div class="sumline" id="sum-human"></div>
           </div>

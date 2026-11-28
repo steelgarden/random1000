@@ -1,0 +1,147 @@
+// Bots for the "All 18" mode: 18 digits are dealt face up and the players take
+// turns claiming one and placing it. After the deal there is no chance at all,
+// so this is a full-information game, and the bots play it by lookahead.
+//
+// - Rule of thumb ("greedy"): take the tile and column that leave the best
+//   Steady value for your own board (Steady's table assumes random digits).
+// - Rollout: try each possible move, then play the rest of the game out with
+//   both players using the rule of thumb, and keep the move whose playout ends
+//   best. This is at least as good as the rule of thumb itself.
+// - Duelist also searches the final moves exactly (minimax), assuming you play
+//   to beat it.
+import { type Board, type Strategy, decodeKey, distance, stateKey, stepKey, topEmptyRow } from "./engine.ts";
+
+export type Counts = number[]; // counts[d] = how many d tiles are left
+
+export function countsOf(tiles: readonly (number | null)[]): Counts {
+  const c = new Array(10).fill(0);
+  for (const t of tiles) if (t !== null) c[t]++;
+  return c;
+}
+
+const cellsLeft = (k: number) => {
+  const [h, t, u] = decodeKey(k);
+  return h + t + u;
+};
+const openCols = (k: number) => {
+  const [h, t, u] = decodeKey(k);
+  const cols: number[] = [];
+  if (h) cols.push(0);
+  if (t) cols.push(1);
+  if (u) cols.push(2);
+  return cols;
+};
+
+/** Rule of thumb: the move that leaves the best Steady value for the mover. */
+function greedy(cost: Float64Array, k: number, counts: Counts): [number, number] {
+  let bd = -1, bc = -1, best = Infinity;
+  for (let d = 0; d <= 9; d++) {
+    if (!counts[d]) continue;
+    for (const c of openCols(k)) {
+      const v = cost[stepKey(k, c, d)];
+      if (v < best) {
+        best = v;
+        bd = d;
+        bc = c;
+      }
+    }
+  }
+  return [bd, bc];
+}
+
+/** Plays the rest of the game out with both players on the rule of thumb. Mutates counts. */
+function rollout(cost: Float64Array, me: number, opp: number, counts: Counts, meToMove: boolean): [number, number] {
+  while (cellsLeft(me) + cellsLeft(opp) > 0) {
+    if (meToMove ? !cellsLeft(me) : !cellsLeft(opp)) meToMove = !meToMove;
+    const k = meToMove ? me : opp;
+    const [d, c] = greedy(cost, k, counts);
+    counts[d]--;
+    if (meToMove) me = stepKey(me, c, d);
+    else opp = stepKey(opp, c, d);
+    meToMove = !meToMove;
+  }
+  return [me, opp];
+}
+
+export type PoolBotKind = "steady" | "duelist";
+
+/** Final score from the bot's point of view. Duelist: win first, then margin. Steady: own distance only. */
+function score(kind: PoolBotKind, me: number, opp: number): number {
+  const a = distance(decodeKey(me)[3]);
+  if (kind === "steady") return -a;
+  const b = distance(decodeKey(opp)[3]);
+  const outcome = a < b ? 1 : a === b ? 0.5 : 0;
+  return 4000 * outcome + (b - a); // |margin| < 2000, so winning always dominates
+}
+
+/** Exact minimax over the remaining tiles (bot maximises, opponent minimises). */
+function minimax(memo: Map<string, number>, me: number, opp: number, counts: Counts, meToMove: boolean): number {
+  const ml = cellsLeft(me), ol = cellsLeft(opp);
+  if (ml + ol === 0) return score("duelist", me, opp);
+  if (meToMove ? !ml : !ol) meToMove = !meToMove;
+  const mk = `${counts.join(",")}|${me}|${opp}|${meToMove ? 1 : 0}`;
+  const hit = memo.get(mk);
+  if (hit !== undefined) return hit;
+  let best = meToMove ? -Infinity : Infinity;
+  const k = meToMove ? me : opp;
+  for (let d = 0; d <= 9; d++) {
+    if (!counts[d]) continue;
+    counts[d]--;
+    for (const c of openCols(k)) {
+      const nk = stepKey(k, c, d);
+      const v = meToMove ? minimax(memo, nk, opp, counts, false) : minimax(memo, me, nk, counts, true);
+      best = meToMove ? Math.max(best, v) : Math.min(best, v);
+    }
+    counts[d]++;
+  }
+  memo.set(mk, best);
+  return best;
+}
+
+/** Tiles left at which Duelist switches to exact search (fast enough on a phone). */
+export const EXACT_TILES = 10;
+
+/**
+ * The bot's move in "All 18" mode. It is the bot's turn; the opponent moves next.
+ * `steady` supplies the rule of thumb's board values.
+ */
+export function poolMove(
+  kind: PoolBotKind,
+  steady: Strategy,
+  me: Board,
+  opp: Board,
+  counts: Counts,
+  exactTiles: number = EXACT_TILES,
+): { digit: number; row: number; col: number } {
+  const mk = stateKey(me), ok = stateKey(opp);
+  const tilesLeft = counts.reduce((a, b) => a + b, 0);
+  const exact = kind === "duelist" && tilesLeft <= exactTiles;
+  const memo = new Map<string, number>();
+  let bd = -1, bc = -1, best = -Infinity;
+  for (let d = 0; d <= 9; d++) {
+    if (!counts[d]) continue;
+    for (const c of openCols(mk)) {
+      const nk = stepKey(mk, c, d);
+      const rest = counts.slice();
+      rest[d]--;
+      let v: number;
+      if (exact) v = minimax(memo, nk, ok, rest, false);
+      else {
+        const [fm, fo] = rollout(steady.cost, nk, ok, rest, false);
+        v = score(kind, fm, fo);
+      }
+      if (v > best) {
+        best = v;
+        bd = d;
+        bc = c;
+      }
+    }
+  }
+  return { digit: bd, row: topEmptyRow(me, bc), col: bc };
+}
+
+/** The rule of thumb on its own (a baseline for testing). */
+export function poolGreedyMove(steady: Strategy, me: Board, counts: Counts): { digit: number; row: number; col: number } {
+  const [d, c] = greedy(steady.cost, stateKey(me), counts);
+  return { digit: d, row: topEmptyRow(me, c), col: c };
+}

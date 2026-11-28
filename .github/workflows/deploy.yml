@@ -1,8 +1,9 @@
 name: Deploy to GitHub Pages
 
+# Builds both branches into one site: main at the root, beta under /beta/.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   workflow_dispatch:
 
 permissions:
@@ -19,16 +20,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          ref: beta
+          path: beta
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+          cache-dependency-path: |
+            main/package-lock.json
+            beta/package-lock.json
+      - name: Build main
+        working-directory: main
+        run: npm ci && npm test && npm run build
+      - name: Build beta
+        working-directory: beta
+        run: npm ci && npm test && npm run build
+      - name: Assemble site
+        run: |
+          mkdir -p site/beta
+          cp -r main/dist/. site/
+          cp -r beta/dist/. site/beta/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site
   deploy:
     needs: build
     runs-on: ubuntu-latest
