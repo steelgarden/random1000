@@ -24,7 +24,7 @@ import {
   solve,
 } from "../src/engine.ts";
 import { makePick2Duelist } from "../src/pick2.ts";
-import { countsOf, poolMove } from "../src/pool.ts";
+import { countsOf, duelistLevelMove, poolMove } from "../src/pool.ts";
 
 declare const __BUILD__: string; // set by vite.config.ts: commit and build date
 
@@ -36,7 +36,7 @@ interface Settings {
   opponent: Opponent;
   first: boolean;
   mode: Mode;
-  /** Duelist's strength in All 18: it searches `level` moves ahead before each playout. */
+  /** Duelist's strength in All 18 (1-5); see LEVELS in src/pool.ts. */
   level: number;
 }
 type Record3 = { win: number; loss: number; tie: number }; // for "human": win = Player 1, loss = Player 2
@@ -68,7 +68,7 @@ function loadSettings(): Settings {
   const s = store.get<Record<string, unknown>>("settings", {});
   const opponent = (OPPONENTS as readonly unknown[]).includes(s.opponent) ? (s.opponent as Opponent) : s.bot === "duelist" ? "duelist" : "steady";
   const mode = (MODES as readonly unknown[]).includes(s.mode) ? (s.mode as Mode) : s.shared ? "shared" : "own";
-  const level = [1, 2, 3, 4].includes(s.level as number) ? (s.level as number) : DEFAULT_LEVEL;
+  const level = [1, 2, 3, 4, 5].includes(s.level as number) ? (s.level as number) : DEFAULT_LEVEL;
   return { opponent, first: s.first !== false, mode, level };
 }
 let settings: Settings = loadSettings();
@@ -336,7 +336,7 @@ function formatMove(m: MoveLog): string {
   if (m.unit && m.candidates?.length) {
     const opts = m.candidates.map((c) => {
       const chosen = c.digit === m.digit && c.col === m.col ? "*" : "";
-      return `${c.digit}→${COL_SHORT[c.col]} ${formatValue(m.unit!, c.value)}${chosen}`;
+      return `${c.digit}→${COL_SHORT[c.col]} ${c.atMost ? "at best " : ""}${formatValue(m.unit!, c.value)}${chosen}`;
     });
     line += `\n     ${UNIT_NAME[m.unit]}: ${opts.join(" · ")}`;
   }
@@ -489,7 +489,9 @@ async function runGame(): Promise<void> {
         const started = performance.now();
         const steadyBot = settings.opponent === "steady";
         if (mode === "all") {
-          const m = poolMove(steadyBot ? "steady" : "duelist", b.steady, p.board, opp.board, countsOf(pool), undefined, true, (level ?? 4) - 1);
+          const m = steadyBot
+            ? poolMove("steady", b.steady, p.board, opp.board, countsOf(pool))
+            : duelistLevelMove(level ?? 5, b.steady, p.board, opp.board, countsOf(pool));
           tile = pool.indexOf(m.digit);
           ({ row, col } = m);
           moveInfo = {

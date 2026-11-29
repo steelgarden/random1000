@@ -34,6 +34,8 @@ export interface Candidate {
   digit: number;
   col: number;
   value: number;
+  /** The search stopped once it showed this move is no better than another: value is an upper bound. */
+  atMost?: boolean;
 }
 export type Board = Cell[][]; // board[row][col], col 0 = hundreds
 

@@ -309,3 +309,89 @@ test("when the result is the same either way, Duelist finishes nearer 1000", asy
     assert.equal([6, 4][m.tile], 4);
   }
 });
+
+test("All 18 exact search (alpha-beta) agrees with plain minimax over real boards", async () => {
+  const { poolMove, countsOf } = await import("../src/pool.ts");
+  // Plain minimax on boards: bot maximises 4000 × outcome + margin, opponent minimises.
+  const value = (me: Board, opp: Board, c: number[], botToMove: boolean): number => {
+    const empty = (b: Board) => b.flatMap((row, r) => row.map((x, col) => (x === null ? [r, col] : null))).filter((x) => x !== null) as number[][];
+    const em = empty(me), eo = empty(opp);
+    if (!em.length && !eo.length) {
+      const a = distance(boardSum(me)), b = distance(boardSum(opp));
+      return 4000 * (a < b ? 1 : a === b ? 0.5 : 0) + (b - a);
+    }
+    if (botToMove ? !em.length : !eo.length) botToMove = !botToMove;
+    const board = botToMove ? me : opp;
+    let best = botToMove ? -Infinity : Infinity;
+    for (let d = 0; d <= 9; d++) {
+      if (!c[d]) continue;
+      c[d]--;
+      for (const [r, col] of botToMove ? em : eo) {
+        board[r][col] = d;
+        const v = value(me, opp, c, !botToMove);
+        board[r][col] = null;
+        best = botToMove ? Math.max(best, v) : Math.min(best, v);
+      }
+      c[d]++;
+    }
+    return best;
+  };
+  const rng = makeRng(11);
+  for (let trial = 0; trial < 12; trial++) {
+    const me = newBoard(), opp = newBoard();
+    const tiles = Array.from({ length: 18 }, () => drawDigit(rng));
+    const c = countsOf(tiles);
+    // Play 6 random moves each, leaving 6 tiles.
+    for (let i = 0; i < 12; i++) {
+      const b = i % 2 ? opp : me;
+      const d = tiles[i];
+      c[d]--;
+      const cells = b.flatMap((row, r) => row.map((x, col) => (x === null ? [r, col] : null))).filter((x) => x !== null) as number[][];
+      const [r, col] = cells[Math.floor(rng() * cells.length)];
+      b[r][col] = d;
+    }
+    const m = poolMove("duelist", steady, me, opp, c);
+    assert.ok(m.exact);
+    const chosen = m.candidates.find((x) => x.digit === m.digit && x.col === m.col)!;
+    let best = -Infinity;
+    for (let d = 0; d <= 9; d++) {
+      if (!c[d]) continue;
+      c[d]--;
+      for (let col = 0; col < 3; col++) {
+        const r = me.findIndex((row) => row[col] === null);
+        if (r < 0) continue;
+        me[r][col] = d;
+        best = Math.max(best, value(me, opp, c, false));
+        me[r][col] = null;
+      }
+      c[d]++;
+    }
+    assert.equal(chosen.value, best);
+    assert.ok(!chosen.atMost);
+    for (const x of m.candidates) assert.ok(x.value <= best);
+  }
+});
+
+test("Duelist levels all move legally, and level 5 searches exactly from 12 tiles", async () => {
+  const { duelistLevelMove, countsOf } = await import("../src/pool.ts");
+  const rng = makeRng(4);
+  const c = countsOf(Array.from({ length: 18 }, () => drawDigit(rng)));
+  for (let level = 1; level <= 5; level++) {
+    const m = duelistLevelMove(level, steady, newBoard(), newBoard(), c, Infinity);
+    assert.ok(c[m.digit] > 0 && m.row === 0);
+  }
+  const A = newBoard(), B = newBoard();
+  for (let i = 0; i < 9; i++) {
+    for (const [x, y] of [[A, B], [B, A]] as const) {
+      const left = c.reduce((a, b) => a + b, 0);
+      const m = duelistLevelMove(5, steady, x, y, c, Infinity);
+      if (left <= 12) assert.ok(m.exact);
+      // With almost no time it still answers at once, with a legal move.
+      const t = performance.now();
+      const q = duelistLevelMove(5, steady, x, y, c, 1);
+      assert.ok(performance.now() - t < 1000 && c[q.digit] > 0 && x[q.row][q.col] === null);
+      c[m.digit]--;
+      place(x, m.row, m.col, m.digit);
+    }
+  }
+});

@@ -96,27 +96,67 @@ function score(kind: PoolBotKind, me: number, opp: number): number {
   return 4000 * outcome + (b - a); // |margin| < 2000, so winning always dominates
 }
 
-/** Exact minimax over the remaining tiles (bot maximises, opponent minimises). */
-function minimax(memo: Map<string, number>, me: number, opp: number, counts: Counts, meToMove: boolean): number {
+/** Moves for the player on board `k`, most promising first by the rule of thumb (helps pruning). */
+function orderedMoves(table: Float64Array, k: number, counts: Counts): number[] {
+  const moves: number[] = [];
+  const vals: number[] = [];
+  for (let d = 0; d <= 9; d++) {
+    if (!counts[d]) continue;
+    for (const c of openCols(k)) {
+      moves.push(d * 3 + c);
+      vals.push(table[stepKey(k, c, d)]);
+    }
+  }
+  const idx = moves.map((_, i) => i).sort((a, b) => vals[a] - vals[b]);
+  return idx.map((i) => moves[i]);
+}
+
+/** Transposition table for the exact search: lower and upper bounds per position. */
+type Bounds = Map<string, [number, number]>;
+
+/**
+ * Exact minimax over the remaining tiles (bot maximises, opponent minimises),
+ * with alpha-beta pruning. Fail-soft: the result is exact inside (alpha, beta),
+ * an upper bound at or below alpha and a lower bound at or above beta.
+ */
+function minimax(tt: Bounds, table: Float64Array, me: number, opp: number, counts: Counts, meToMove: boolean, alpha: number, beta: number): number {
   const ml = cellsLeft(me), ol = cellsLeft(opp);
   if (ml + ol === 0) return score("duelist", me, opp);
   if (meToMove ? !ml : !ol) meToMove = !meToMove;
-  const mk = `${counts.join(",")}|${me}|${opp}|${meToMove ? 1 : 0}`;
-  const hit = memo.get(mk);
-  if (hit !== undefined) return hit;
-  let best = meToMove ? -Infinity : Infinity;
-  const k = meToMove ? me : opp;
-  for (let d = 0; d <= 9; d++) {
-    if (!counts[d]) continue;
-    counts[d]--;
-    for (const c of openCols(k)) {
-      const nk = stepKey(k, c, d);
-      const v = meToMove ? minimax(memo, nk, opp, counts, false) : minimax(memo, me, nk, counts, true);
-      best = meToMove ? Math.max(best, v) : Math.min(best, v);
-    }
-    counts[d]++;
+  spend();
+  const key = `${counts.join("")}|${me}|${opp}|${meToMove ? 1 : 0}`;
+  const hit = tt.get(key);
+  let lo = -Infinity, hi = Infinity;
+  if (hit) {
+    [lo, hi] = hit;
+    if (lo >= beta) return lo;
+    if (hi <= alpha) return hi;
+    if (lo === hi) return lo;
+    alpha = Math.max(alpha, lo);
+    beta = Math.min(beta, hi);
   }
-  memo.set(mk, best);
+  const a0 = alpha, b0 = beta;
+  const k = meToMove ? me : opp;
+  let best = meToMove ? -Infinity : Infinity;
+  for (const mv of orderedMoves(table, k, counts)) {
+    const d = (mv / 3) | 0, c = mv % 3;
+    counts[d]--;
+    const nk = stepKey(k, c, d);
+    const v = meToMove ? minimax(tt, table, nk, opp, counts, false, alpha, beta) : minimax(tt, table, me, nk, counts, true, alpha, beta);
+    counts[d]++;
+    if (meToMove) {
+      if (v > best) best = v;
+      if (best > alpha) alpha = best;
+    } else {
+      if (v < best) best = v;
+      if (best < beta) beta = best;
+    }
+    if (alpha >= beta) break;
+  }
+  if (best <= a0) hi = Math.min(hi, best);
+  else if (best >= b0) lo = Math.max(lo, best);
+  else lo = hi = best;
+  tt.set(key, [lo, hi]);
   return best;
 }
 
@@ -131,46 +171,53 @@ function search(table: Float64Array, me: number, opp: number, counts: Counts, me
   if (ml + ol === 0) return score("duelist", me, opp);
   if (meToMove ? !ml : !ol) meToMove = !meToMove;
   if (depth === 0) {
-    if (--budget < 0) throw OVER_BUDGET;
+    spend();
     const [fm, fo] = rollout(table, me, opp, counts.slice(), meToMove);
     return score("duelist", fm, fo);
   }
   const k = meToMove ? me : opp;
   let best = meToMove ? -Infinity : Infinity;
-  for (let d = 0; d <= 9; d++) {
-    if (!counts[d]) continue;
+  for (const mv of orderedMoves(table, k, counts)) {
+    const d = (mv / 3) | 0, c = mv % 3;
     counts[d]--;
-    for (const c of openCols(k)) {
-      const nk = stepKey(k, c, d);
-      const v = meToMove ? search(table, nk, opp, counts, false, depth - 1, alpha, beta) : search(table, me, nk, counts, true, depth - 1, alpha, beta);
-      if (meToMove) {
-        best = Math.max(best, v);
-        alpha = Math.max(alpha, v);
-      } else {
-        best = Math.min(best, v);
-        beta = Math.min(beta, v);
-      }
-      if (alpha >= beta) break;
-    }
+    const nk = stepKey(k, c, d);
+    const v = meToMove ? search(table, nk, opp, counts, false, depth - 1, alpha, beta) : search(table, me, nk, counts, true, depth - 1, alpha, beta);
     counts[d]++;
+    if (meToMove) {
+      best = Math.max(best, v);
+      alpha = Math.max(alpha, v);
+    } else {
+      best = Math.min(best, v);
+      beta = Math.min(beta, v);
+    }
     if (alpha >= beta) break;
   }
   return best;
 }
 
 let budget = Infinity;
+let deadline = Infinity; // performance.now() past which a search gives up
+let ticks = 0;
 const OVER_BUDGET = new Error("over budget");
+/** Counts one unit of search work; throws when the work budget or the time runs out. */
+function spend(): void {
+  if (--budget < 0) throw OVER_BUDGET;
+  if ((++ticks & 255) === 0 && performance.now() > deadline) throw OVER_BUDGET;
+}
 
 /**
- * Moves Duelist searches before each playout: its own move, your reply, its next
- * move and your next reply (0 = a single playout per move, as originally).
+ * Moves Duelist searches after its own move before each playout: depth 3 is
+ * your reply, its next move and your next reply (0 = a single playout per move).
  */
-export const SEARCH_DEPTH = 3;
-/** Playouts allowed for a deep search; past this it falls back to depth 1 (keeps phones responsive). */
+export const SEARCH_DEPTH = 5;
+/** Playouts allowed for a deep search; past this it falls back to a shallower one (keeps phones responsive). */
 export const PLAYOUT_BUDGET = 60000;
 
-/** Tiles left at which Duelist switches to exact search (fast enough on a phone). */
-export const EXACT_TILES = 10;
+/** Tiles left at which Duelist always searches exactly to the end. */
+export const EXACT_TILES = 12;
+/** With a few more tiles left it tries the exact search, giving up past this many positions. */
+export const EXACT_TRY_TILES = 14;
+export const EXACT_BUDGET = 150000;
 
 /**
  * The bot's move in "All 18" mode. It is the bot's turn; the opponent moves next.
@@ -186,19 +233,54 @@ export function poolMove(
   poolAware = true,
   depth: number = SEARCH_DEPTH,
   playoutBudget: number = PLAYOUT_BUDGET,
+  exactTryTiles: number = EXACT_TRY_TILES,
+  exactBudget: number = EXACT_BUDGET,
+  timeLimitMs: number = Infinity,
 ): { digit: number; row: number; col: number; exact: boolean; depth: number; candidates: Candidate[] } {
-  const deep = kind === "duelist" && depth > 1;
-  if (deep) {
+  const tilesLeft = counts.reduce((a, b) => a + b, 0);
+  const start = performance.now();
+  // Each attempt may run until its share of the time limit has passed, so a
+  // shallower fallback always has time left; the final depth-1 search is quick.
+  const attempt = (exact: boolean, d: number, allowance: number, share: number) => {
+    budget = allowance;
+    deadline = start + share * timeLimitMs;
     try {
-      budget = playoutBudget;
-      return searchMove(kind, steady, me, opp, counts, exactTiles, poolAware, depth);
+      return searchMove(kind, steady, me, opp, counts, exact, poolAware, d);
     } catch (e) {
       if (e !== OVER_BUDGET) throw e;
+      return null;
     } finally {
       budget = Infinity;
+      deadline = Infinity;
     }
+  };
+  if (kind === "duelist") {
+    const r =
+      (tilesLeft <= exactTiles ? attempt(true, 0, Infinity, 0.6) : null) ??
+      (tilesLeft <= exactTryTiles && tilesLeft > exactTiles ? attempt(true, 0, exactBudget, 0.4) : null) ??
+      (depth > 1 ? attempt(false, depth, playoutBudget, 0.8) : null) ??
+      (depth > 3 ? attempt(false, 3, playoutBudget, 1) : null);
+    if (r) return r;
   }
-  return searchMove(kind, steady, me, opp, counts, exactTiles, poolAware, Math.min(depth, 1));
+  return searchMove(kind, steady, me, opp, counts, false, poolAware, Math.min(depth, 1));
+}
+
+/** Duelist's levels in All 18: how far it searches, and from how many tiles left it plays perfectly. */
+export const LEVELS: Record<number, { depth: number; exactTiles: number; exactTryTiles: number }> = {
+  1: { depth: 0, exactTiles: 10, exactTryTiles: 10 },
+  2: { depth: 1, exactTiles: 10, exactTryTiles: 10 },
+  3: { depth: 2, exactTiles: 10, exactTryTiles: 10 },
+  4: { depth: 3, exactTiles: 10, exactTryTiles: 10 },
+  5: { depth: 5, exactTiles: 12, exactTryTiles: 14 },
+};
+
+/** Time a move may take in the app before the search settles for a shallower answer. */
+export const MOVE_TIME_MS = 400;
+
+/** Duelist's move at a level (1-5). Pass timeLimitMs = Infinity for repeatable play (tests, simulations). */
+export function duelistLevelMove(level: number, steady: Strategy, me: Board, opp: Board, counts: Counts, timeLimitMs: number = MOVE_TIME_MS) {
+  const L = LEVELS[level] ?? LEVELS[4];
+  return poolMove("duelist", steady, me, opp, counts, L.exactTiles, true, L.depth, PLAYOUT_BUDGET, L.exactTryTiles, EXACT_BUDGET, timeLimitMs);
 }
 
 function searchMove(
@@ -207,36 +289,35 @@ function searchMove(
   me: Board,
   opp: Board,
   counts: Counts,
-  exactTiles: number,
+  exact: boolean,
   poolAware: boolean,
   depth: number,
 ): { digit: number; row: number; col: number; exact: boolean; depth: number; candidates: Candidate[] } {
   const mk = stateKey(me), ok = stateKey(opp);
-  const tilesLeft = counts.reduce((a, b) => a + b, 0);
-  const exact = kind === "duelist" && tilesLeft <= exactTiles;
-  const memo = new Map<string, number>();
-  const table = poolAware && !exact ? poolTable(counts) : steady.cost;
+  const tt: Bounds = new Map();
+  const table = poolAware ? poolTable(counts) : steady.cost;
+  const searching = exact || (kind === "duelist" && depth > 0);
   let bd = -1, bc = -1, best = -Infinity;
   const candidates: Candidate[] = [];
-  for (let d = 0; d <= 9; d++) {
-    if (!counts[d]) continue;
-    for (const c of openCols(mk)) {
-      const nk = stepKey(mk, c, d);
-      const rest = counts.slice(); // the search restores counts, except when it aborts
-      rest[d]--;
-      let v: number;
-      if (exact) v = minimax(memo, nk, ok, rest, false);
-      else if (kind === "duelist" && depth > 0) v = search(table, nk, ok, rest, false, depth, -Infinity, Infinity);
-      else {
-        const [fm, fo] = rollout(table, nk, ok, rest, false);
-        v = score(kind, fm, fo);
-      }
-      candidates.push({ digit: d, col: c, value: v });
-      if (v > best) {
-        best = v;
-        bd = d;
-        bc = c;
-      }
+  for (const mv of orderedMoves(table, mk, counts)) {
+    const d = (mv / 3) | 0, c = mv % 3;
+    const nk = stepKey(mk, c, d);
+    const rest = counts.slice(); // the search restores counts, except when it aborts
+    rest[d]--;
+    let v: number;
+    // Searches only need to show a move beats the best so far; a worse one gets an upper bound.
+    if (exact) v = minimax(tt, table, nk, ok, rest, false, best, Infinity);
+    else if (searching) v = search(table, nk, ok, rest, false, depth, best, Infinity);
+    else {
+      const [fm, fo] = rollout(table, nk, ok, rest, false);
+      v = score(kind, fm, fo);
+    }
+    const bound = searching && v <= best;
+    candidates.push(bound ? { digit: d, col: c, value: v, atMost: true } : { digit: d, col: c, value: v });
+    if (v > best) {
+      best = v;
+      bd = d;
+      bc = c;
     }
   }
   return { digit: bd, row: topEmptyRow(me, bc), col: bc, exact, depth: exact || kind !== "duelist" ? 0 : depth, candidates };
